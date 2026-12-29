@@ -7,6 +7,7 @@ static NSString *const kDomain = @"com.jibo.thermal120";
 static NSString *const kRepoURL = @"https://xiaohuoche1.github.io/jibo-repo/";
 static NSString *const kQQGroupURL = @"mqqapi://card/show_pslcard?src_type=internal"
                                      @"&version=1&uin=934601686&card_type=group&source=qrcode";
+static NSString *const kSileoAddURL = @"sileo://source/https://xiaohuoche1.github.io/jibo-repo/";
 
 static void JBNotify(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -73,39 +74,107 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 }
 @end
 
+// ---------- 图标行 cell：左边图标 + 黑色左对齐文字 ----------
+@interface JBLinkRowCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *jbIcon;
+@end
+@implementation JBLinkRowCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.textLabel.font = [UIFont systemFontOfSize:17];
+        self.textLabel.textColor = [UIColor labelColor];
+        _jbIcon = [[UIImageView alloc] init];
+        _jbIcon.contentMode = UIViewContentModeScaleAspectFit;
+        _jbIcon.tintColor = [UIColor colorWithRed:0.25 green:0.76 blue:0.86 alpha:1.0];
+        _jbIcon.opaque = NO;
+        [self.contentView addSubview:_jbIcon];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat h = self.contentView.bounds.size.height;
+    CGFloat w = self.contentView.bounds.size.width;
+    _jbIcon.frame = CGRectMake(16, (h - 26) / 2.0, 26, 26);
+    self.textLabel.frame = CGRectMake(58, 0, w - 74, h);
+}
+@end
+
 // ---------- 美化设置页 ----------
 @interface JiBoThermalRootController : PSListController
 @end
-@implementation JiBoThermalRootController
+@implementation JiBoThermalRootController {
+    UIView *_jbHeader;
+    CAGradientLayer *_jbGrad;
+    UILabel *_jbTitle;
+    UILabel *_jbSub;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"季伯温控/120hz";
-    CGFloat w = self.view.bounds.size.width;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 170)];
-    CAGradientLayer *grad = [CAGradientLayer layer];
-    grad.frame = CGRectMake(16, 12, w - 32, 146);
-    grad.colors = @[(id)[UIColor colorWithRed:1.0 green:0.45 blue:0.2 alpha:1].CGColor,
-                    (id)[UIColor colorWithRed:0.55 green:0.3 blue:1.0 alpha:1].CGColor];
-    grad.startPoint = CGPointMake(0, 0); grad.endPoint = CGPointMake(1, 1);
-    grad.cornerRadius = 22;
-    [header.layer addSublayer:grad];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(36, 34, w - 72, 40)];
-    title.text = @"🌡 季伯温控 · 120Hz";
-    title.font = [UIFont boldSystemFontOfSize:26]; title.textColor = UIColor.whiteColor;
-    [header addSubview:title];
+
+    _jbHeader = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 170)];
+    _jbHeader.backgroundColor = [UIColor clearColor];
+
+    _jbGrad = [CAGradientLayer layer];
+    _jbGrad.colors = @[(id)[UIColor colorWithRed:1.0 green:0.45 blue:0.2 alpha:1].CGColor,
+                       (id)[UIColor colorWithRed:0.55 green:0.3 blue:1.0 alpha:1].CGColor];
+    _jbGrad.startPoint = CGPointMake(0, 0);
+    _jbGrad.endPoint = CGPointMake(1, 1);
+    _jbGrad.cornerRadius = 22;
+    [_jbHeader.layer addSublayer:_jbGrad];
+
+    _jbTitle = [[UILabel alloc] init];
+    _jbTitle.text = @"🌡 季伯温控 · 120Hz";
+    _jbTitle.font = [UIFont boldSystemFontOfSize:26];
+    _jbTitle.textColor = UIColor.whiteColor;
+    [_jbHeader addSubview:_jbTitle];
+
+    _jbSub = [[UILabel alloc] init];
+    _jbSub.numberOfLines = 2;
+    _jbSub.font = [UIFont systemFontOfSize:15];
+    _jbSub.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.92];
+    [_jbHeader addSubview:_jbSub];
+
+    [self jbReloadHeaderInfo];
+    [self jbLayoutHeader:[UIScreen mainScreen].bounds.size.width];
+    self.table.tableHeaderView = _jbHeader;
+}
+
+- (void)jbReloadHeaderInfo {
     NSArray *states = @[@"正常", @"轻微发热", @"发热", @"严重发热"];
     NSProcessInfoThermalState ts = [NSProcessInfo processInfo].thermalState;
     NSUInteger idx = (NSUInteger)MIN((NSInteger)ts, 3);
-    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(36, 82, w - 72, 60)];
-    sub.numberOfLines = 2;
-    sub.text = [NSString stringWithFormat:@"当前温度状态：%@\n当前亮度：%.0f%% · 最高刷新率：%ldHz",
+    _jbSub.text = [NSString stringWithFormat:@"当前温度状态：%@\n当前亮度：%.0f%% · 最高刷新率：%ldHz",
         states[idx], [UIScreen mainScreen].brightness * 100,
         (long)[UIScreen mainScreen].maximumFramesPerSecond];
-    sub.font = [UIFont systemFontOfSize:15];
-    sub.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.92];
-    [header addSubview:sub];
-    self.table.tableHeaderView = header;
 }
+
+// tableHeaderView 不受 Auto Layout 管辖，宽度必须在表格真正布局后再校正一次，
+// 否则初次 viewDidLoad 时宽度过窄，头图会被挤成左侧一条竖条
+- (void)jbLayoutHeader:(CGFloat)w {
+    if (w <= 0) return;
+    _jbHeader.frame = CGRectMake(0, 0, w, 170);
+    _jbGrad.frame = CGRectMake(16, 12, w - 32, 146);
+    _jbTitle.frame = CGRectMake(36, 34, w - 72, 40);
+    _jbSub.frame = CGRectMake(36, 82, w - 72, 60);
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.table.bounds.size.width;
+    if (w <= 0) return;
+    if (fabs(_jbHeader.frame.size.width - w) < 0.5) return;
+    [self jbLayoutHeader:w];
+    self.table.tableHeaderView = _jbHeader;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self jbReloadHeaderInfo];
+}
+
 - (PSSpecifier *)switchSpec:(NSString *)name key:(NSString *)key def:(BOOL)def {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
         set:@selector(setSwitch:specifier:) get:@selector(getSwitch:) detail:nil cell:PSSwitchCell edit:nil];
@@ -123,11 +192,31 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     [self reloadSpecifiers];
 }
 
-- (PSSpecifier *)buttonSpec:(NSString *)name action:(SEL)action {
+// 图标行：沿用 PSButtonCell 的点击分发，只是换 cell 样式（图标 + 黑字左对齐）
+- (PSSpecifier *)iconRowSpec:(NSString *)name icon:(NSString *)symbol action:(SEL)action {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
         set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
     s->action = action;
+    [s setProperty:symbol forKey:@"jbIcon"];
     return s;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = nil;
+    if (indexPath.row >= 0 && indexPath.row < (NSInteger)_specifiers.count)
+        spec = _specifiers[indexPath.row];
+    NSString *symbol = [spec propertyForKey:@"jbIcon"];
+    if (!symbol) return [super tableView:tableView cellForRowAtIndexPath:indexPath];
+
+    JBLinkRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"JBLinkRow"];
+    if (!cell) cell = [[JBLinkRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"JBLinkRow"];
+    cell.textLabel.text = [spec name];
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    UIImage *img = [UIImage systemImageNamed:symbol];
+    cell.jbIcon.image = [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    cell.jbIcon.hidden = (img == nil);
+    return cell;
 }
 
 - (NSArray *)specifiers {
@@ -151,7 +240,7 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     BOOL global = p[@"lock120Global"] ? [p[@"lock120Global"] boolValue] : YES;
     [specs addObject:[self switchSpec:@"全局锁定（关 = 只对选定应用）" key:@"lock120Global" def:YES]];
     if (!global) {
-        [specs addObject:[self buttonSpec:@"选择要锁 120Hz 的应用" action:@selector(openPicker)]];
+        [specs addObject:[self iconRowSpec:@"选择要锁 120Hz 的应用" icon:@"square.grid.3x3.fill" action:@selector(openPicker)]];
     }
     PSSpecifier *fps = [PSSpecifier preferenceSpecifierNamed:@"目标帧率" target:self
         set:@selector(setFPS:specifier:) get:@selector(getFPS:) detail:nil cell:PSSegmentCell edit:nil];
@@ -159,14 +248,11 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     [fps setProperty:@[@"60Hz", @"90Hz", @"120Hz"] forKey:PSValidTitlesKey];
     [specs addObject:fps];
 
-    // ---------- 底部：赞助 / QQ 群 / 源链接 ----------
+    // ---------- 底部：图标行样式（支持作者 / QQ 群 / 作者源） ----------
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"关于"]];
-    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
-    UIImage *qr = [UIImage imageNamed:@"SponsorQR.png" inBundle:bundle compatibleWithTraitCollection:nil];
-    if (qr) [specs addObject:[self buttonSpec:@"赞助一下（喝杯饮料）" action:@selector(showSponsor)]];
-    [specs addObject:[self buttonSpec:@"加入 QQ 群（934601686）" action:@selector(joinQQGroup)]];
-    [specs addObject:[self buttonSpec:@"季伯软件源 · 打开源主页" action:@selector(openRepo)]];
-    [specs addObject:[self buttonSpec:@"复制源地址到剪贴板" action:@selector(copyRepo)]];
+    [specs addObject:[self iconRowSpec:@"支持作者（赞助 / 反馈）" icon:@"heart.fill" action:@selector(showSponsor)]];
+    [specs addObject:[self iconRowSpec:@"加入 QQ 群 934601686" icon:@"person.2.fill" action:@selector(joinQQGroup)]];
+    [specs addObject:[self iconRowSpec:@"添加作者源（Sileo）" icon:@"shippingbox.fill" action:@selector(addRepoToSileo)]];
 
     PSSpecifier *footer = [PSSpecifier groupSpecifierWithName:nil];
     [footer setProperty:[NSString stringWithFormat:@"季伯软件源：%@\n"
@@ -184,21 +270,30 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 - (id)getFPS:(PSSpecifier *)s { return JBRead()[@"targetFPS"] ?: @120; }
 - (void)setFPS:(id)v specifier:(PSSpecifier *)s { JBSet(@"targetFPS", v); }
 
-- (void)openRepo {
-    NSURL *url = [NSURL URLWithString:kRepoURL];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
-- (void)copyRepo {
-    UIPasteboard *pb = [UIPasteboard generalPasteboard];
-    pb.string = kRepoURL;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已复制"
-        message:kRepoURL preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
+// 添加作者源：优先直接调 Sileo 的 add-source 深链，失败退回源主页
+- (void)addRepoToSileo {
+    NSURL *sileo = [NSURL URLWithString:kSileoAddURL];
+    if (sileo) {
+        [[UIApplication sharedApplication] openURL:sileo options:@{} completionHandler:^(BOOL ok) {
+            if (ok) return;
+            NSURL *web = [NSURL URLWithString:kRepoURL];
+            if (web) [[UIApplication sharedApplication] openURL:web options:@{} completionHandler:nil];
+        }];
+    }
 }
 
 /// 弹出赞助面板：半透明蒙层 + 圆角卡片 + 收款码
 - (void)showSponsor {
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    UIImage *qrImage = [UIImage imageNamed:@"SponsorQR.png" inBundle:bundle compatibleWithTraitCollection:nil];
+    if (!qrImage) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"赞助码还没放进来"
+            message:@"这个版本的包里没有收款码图片，等我放进去后这里就能显示。" preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+
     UIViewController *vc = [[UIViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
     vc.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
@@ -223,11 +318,7 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     title.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:title];
 
-    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
-    UIImageView *qr = [[UIImageView alloc] initWithImage:
-        [UIImage imageNamed:@"SponsorQR.png"
-                  inBundle:bundle
-             compatibleWithTraitCollection:nil]];
+    UIImageView *qr = [[UIImageView alloc] initWithImage:qrImage];
     qr.contentMode = UIViewContentModeScaleAspectFit;
     qr.layer.cornerRadius = 8.0;
     qr.layer.masksToBounds = YES;
