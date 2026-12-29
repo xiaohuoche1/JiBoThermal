@@ -2,8 +2,8 @@ Package: com.jiboteng.thermal120
 Name: 季伯温控/120hz
 Version: 0.2.3
 Architecture: iphoneos-arm64
-Maintainer: winaviation-tweaks—季伯腾
-Author: winaviation-tweaks—季伯腾
+Maintainer: 季伯腾
+Author: 季伯腾
 Section: Tweaks
 Depends: firmware (>= 15.0), firmware (<= 17.3.1), mobilesubstrate, preferenceloader
 Description: 户外锁亮度不自动变暗 + 120Hz 刷新率锁定（iOS 15.0–17.3.1，rootless / roothide）
