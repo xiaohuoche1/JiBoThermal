@@ -319,7 +319,6 @@ static NSArray *JBAllKeys(void) {
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [NSMutableArray array];
-    NSDictionary *p = JBRead();
 
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"总开关"]];
     [specs addObject:[self switchSpec:@"温控开关（锁亮度）" key:@"enableThermal" def:YES]];
