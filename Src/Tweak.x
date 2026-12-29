@@ -190,8 +190,9 @@ static void JBDirectBacklight(CGFloat level) {
 @end
 @implementation JBThermalTicker
 - (void)apply {
-    // 顺带读一次 thermalState，让 hook 记录真实温度
-    [NSProcessInfo processInfo].thermalState;
+    // 顺带读一次 thermalState，让 hook 记录真实温度（结果丢弃，只为触发 hook）
+    NSProcessInfoThermalState junkThermal = [NSProcessInfo processInfo].thermalState;
+    (void)junkThermal;
     JBRefreshLockState();
     if (JBBrightnessAllowed()) {
         if (gDisableAutoBrightness) JBSetAutoBrightness(NO);
