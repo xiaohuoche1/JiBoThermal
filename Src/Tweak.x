@@ -102,6 +102,7 @@ static void JBPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, co
 
 // ---------- v0.2 温控真锁：骗温度状态 + 直写背光 ----------
 #import <IOKit/IOKitLib.h>
+#import <dlfcn.h>
 
 // 系统和应用读到的温度状态永远"正常"，发热压亮度/降帧的判断就不触发
 %hook NSProcessInfo
@@ -112,6 +113,14 @@ static void JBPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, co
 %end
 
 // 直写背光驱动，绕过系统亮度上限（含发热上限）
+// IORegistryEntrySetCFProperty 在 iOS SDK 里被标 unavailable，运行时用 dlsym 取符号
+typedef kern_return_t (*JBSetCFPropFn)(io_registry_entry_t, CFStringRef, CFTypeRef);
+static JBSetCFPropFn JBSetCFProp(void) {
+    static JBSetCFPropFn fn = NULL;
+    if (!fn) fn = (JBSetCFPropFn)dlsym(RTLD_DEFAULT, "IORegistryEntrySetCFProperty");
+    return fn;
+}
+
 static void JBDirectBacklight(CGFloat level) {
     if (!gDirectBacklight) return;
     @try {
@@ -122,8 +131,11 @@ static void JBDirectBacklight(CGFloat level) {
         if (!service) return;
         uint32_t value = (uint32_t)(level * 65535.0);
         CFNumberRef num = CFNumberCreate(NULL, kCFNumberSInt32Type, &value);
-        IORegistryEntrySetCFProperty(service, CFSTR("brightness"), num);
-        IORegistryEntrySetCFProperty(service, CFSTR("Brightness"), num);
+        JBSetCFPropFn setProp = JBSetCFProp();
+        if (setProp) {
+            setProp(service, CFSTR("brightness"), num);
+            setProp(service, CFSTR("Brightness"), num);
+        }
         if (num) CFRelease(num);
         IOObjectRelease(service);
     } @catch (id e) {}
