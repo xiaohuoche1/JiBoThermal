@@ -145,6 +145,9 @@ static NSArray *JBAllKeys(void) {
     NSTimeInterval _jbLabelStamp;
     double _jbMeasuredFPS;
     BOOL _jbShowFPS;
+    CADisplayLink *_jbProbeLink;
+    NSUInteger _jbProbeFrames;
+    NSTimeInterval _jbProbeStart;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -342,6 +345,7 @@ static NSArray *JBAllKeys(void) {
     [specs addObject:[self switchSpec:@"仅在插电时锁定" key:@"onlyCharging" def:NO]];
 
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"⚡ 120Hz 锁定"]];
+    [specs addObject:[self iconRowSpec:@"检测当前刷新率（弹窗实测）" icon:@"speedometer" action:@selector(probeFPS)]];
     [specs addObject:[self switchSpec:@"全局锁定（关 = 只锁配过帧率的应用）" key:@"lock120Global" def:YES]];
     [specs addObject:[self iconRowSpec:@"应用帧率（可单独设 60/90/120）" icon:@"app.badge.fill" action:@selector(openPicker)]];
     [specs addObject:[self segmentSpec:@"目标帧率（全局）" key:@"targetFPS" values:@[@60, @90, @120]
@@ -377,6 +381,64 @@ static NSArray *JBAllKeys(void) {
 - (void)openPicker { [self.navigationController pushViewController:[[JBThermalAppPicker alloc] init] animated:YES]; }
 - (id)getBrightness:(PSSpecifier *)s { return JBRead()[@"brightness"] ?: @1.0; }
 - (void)setBrightness:(id)v specifier:(PSSpecifier *)s { JBSet(@"brightness", v); }
+
+// 一次性实测：挂 CADisplayLink 跑 1 秒，数帧数，弹窗报结果
+- (void)probeFPS {
+    if (_jbProbeLink) return;
+    _jbProbeFrames = 0;
+    _jbProbeStart = 0;
+    _jbProbeLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(jbProbeTick:)];
+    [_jbProbeLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)jbProbeTick:(CADisplayLink *)link {
+    NSTimeInterval now = CACurrentMediaTime();
+    if (_jbProbeStart == 0) { _jbProbeStart = now; return; }
+    _jbProbeFrames++;
+    NSTimeInterval el = now - _jbProbeStart;
+    if (el < 1.0) return;
+    double fps = _jbProbeFrames / el;
+    [link invalidate];
+    _jbProbeLink = nil;
+    [self showProbeResult:fps];
+}
+
+- (void)showProbeResult:(double)fps {
+    NSDictionary *p = JBRead();
+    NSInteger maxFPS = (NSInteger)[UIScreen mainScreen].maximumFramesPerSecond;
+    BOOL e120 = p[@"enable120"] ? [p[@"enable120"] boolValue] : YES;
+    NSInteger t = [p[@"targetFPS"] integerValue] > 0 ? [p[@"targetFPS"] integerValue] : 120;
+    NSString *targetTxt = e120 ? [NSString stringWithFormat:@"锁定目标 %ldHz", (long)t] : @"120Hz 开关已关（未锁）";
+    NSArray *states = @[@"正常", @"轻微发热", @"发热", @"严重发热"];
+    NSUInteger ti = (NSUInteger)MIN((NSInteger)[NSProcessInfo processInfo].thermalState, 3);
+    NSString *verdict;
+    if (!e120) {
+        verdict = fps >= 100 ? @"没锁也是 120Hz：这台机器本身在跑高刷。"
+                 : (fps >= 50 ? @"当前约 60Hz（未锁定时系统按需给帧）。" : @"实测偏低，可能页面静止或系统在限帧。");
+    } else if (fps >= 100) {
+        verdict = @"已跑满 120Hz，锁定生效。";
+    } else if (fps >= 85) {
+        verdict = [NSString stringWithFormat:@"锁定 %ldHz，接近但没跑满：可能是 ProMotion 自适应或应用内帧率上限。", (long)t];
+    } else if (fps >= 50) {
+        verdict = @"实测约 60Hz：看下低电量模式 / 发热降帧 / 只在前台锁这些开关，或这台机器屏幕最高只有 60Hz。";
+    } else {
+        verdict = @"实测低于 60Hz：页面没动或有帧率限制，换个会滚动的应用再测一次更准。";
+    }
+    NSString *msg = [NSString stringWithFormat:
+        @"实测刷新率：%.0f Hz\n屏幕最高：%ld Hz\n%@\n温度状态：%@%@\n\n%@\n\n（这是 1 秒实测值，再点一次可重测）",
+        fps, (long)maxFPS, targetTxt, states[ti],
+        [NSProcessInfo processInfo].isLowPowerModeEnabled ? @" · 低电量模式开着" : @"",
+        verdict];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"刷新率检测"
+        message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"再测一次" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self probeFPS];
+        });
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
 
 - (void)resetDefaults {
     CFPreferencesAppSynchronize((CFStringRef)kDomain);
