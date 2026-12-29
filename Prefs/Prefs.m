@@ -118,6 +118,8 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 - (id)getSwitch:(PSSpecifier *)s { return JBRead()[[s propertyForKey:@"key"]] ?: [s propertyForKey:@"default"]; }
 - (void)setSwitch:(id)v specifier:(PSSpecifier *)s {
     JBSet([s propertyForKey:@"key"], v);
+    // 清掉 specifier 缓存，让「全局锁定」开关能即时带出/收掉应用选择行
+    _specifiers = nil;
     [self reloadSpecifiers];
 }
 
