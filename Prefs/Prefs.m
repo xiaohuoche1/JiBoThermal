@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
+#import <IOKit/IOKitLib.h>
 
 static NSString *const kDomain = @"com.jibo.thermal120";
 static NSString *const kRepoURL = @"https://xiaohuoche1.github.io/jibo-repo/";
@@ -30,6 +31,22 @@ static NSArray *JBAllKeys(void) {
              @"skipScreenOff", @"onlyCharging", @"lock120Global", @"appFPS", @"targetFPS", @"lowPower60",
              @"foregroundOnly", @"thermalDropFPS", @"disableProMotion", @"showFPS", @"logEnabled",
              @"selfProtect", @"startDelay", @"enabled"];
+}
+
+// 电池真实温度（伪装温度状态时唯一可信的热度指标）
+static NSString *JBBatteryTempText(void) {
+    io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
+    if (!svc) return @"--";
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(svc, CFSTR("Temperature"), kCFAllocatorDefault, 0);
+    IOObjectRelease(svc);
+    if (!ref) return @"--";
+    double raw = [(__bridge NSNumber *)ref doubleValue];
+    CFRelease(ref);
+    if (raw <= 0) return @"--";
+    double c = raw / 100.0;
+    if (c > 100.0) c = raw / 10.0;   // 少数机型给的是 1/10 ℃
+    if (c < 0.0 || c > 120.0) return @"--";
+    return [NSString stringWithFormat:@"%.1f℃", c];
 }
 
 // ---------- 应用帧率选择 ----------
@@ -145,6 +162,7 @@ static NSArray *JBAllKeys(void) {
     NSTimeInterval _jbLabelStamp;
     double _jbMeasuredFPS;
     BOOL _jbShowFPS;
+    NSMutableDictionary *_jbVals;
     CADisplayLink *_jbProbeLink;
     NSUInteger _jbProbeFrames;
     NSTimeInterval _jbProbeStart;
@@ -171,8 +189,8 @@ static NSArray *JBAllKeys(void) {
     [_jbHeader addSubview:_jbTitle];
 
     _jbSub = [[UILabel alloc] init];
-    _jbSub.numberOfLines = 3;
-    _jbSub.font = [UIFont systemFontOfSize:14.5];
+    _jbSub.numberOfLines = 4;
+    _jbSub.font = [UIFont systemFontOfSize:13.5];
     _jbSub.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.94];
     [_jbHeader addSubview:_jbSub];
 
@@ -187,8 +205,8 @@ static NSArray *JBAllKeys(void) {
     NSProcessInfoThermalState ts = [NSProcessInfo processInfo].thermalState;
     NSUInteger idx = (NSUInteger)MIN((NSInteger)ts, 3);
     CGFloat b = [UIScreen mainScreen].brightness;
-    NSMutableString *text = [NSMutableString stringWithFormat:@"当前亮度：%.0f%%\n温度状态：%@ · 最高刷新率：%ldHz",
-        b * 100, states[idx], (long)[UIScreen mainScreen].maximumFramesPerSecond];
+    NSMutableString *text = [NSMutableString stringWithFormat:@"当前亮度：%.0f%% · 电池 %@\n温度状态：%@ · 最高刷新率：%ldHz",
+        b * 100, JBBatteryTempText(), states[idx], (long)[UIScreen mainScreen].maximumFramesPerSecond];
     if (_jbShowFPS) {
         [text appendFormat:@"\n实测刷新：%.0fHz", _jbMeasuredFPS];
     }
@@ -242,7 +260,8 @@ static NSArray *JBAllKeys(void) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     _jbFpsStamp = 0; _jbLabelStamp = 0; _jbFrames = 0;
-    _jbShowFPS = [JBRead()[@"showFPS"] boolValue];
+    _jbVals = JBRead();
+    _jbShowFPS = [_jbVals[@"showFPS"] boolValue];
     [self jbReloadHeaderInfo];
     [self jbStartTicker];
 }
@@ -262,20 +281,22 @@ static NSArray *JBAllKeys(void) {
 }
 - (id)getSwitch:(PSSpecifier *)s {
     NSString *key = [s propertyForKey:@"key"];
-    id v = JBRead()[key];
+    id v = _jbVals[key];
     if (v == nil && [key isEqualToString:@"enableThermal"]) {
         // 老版本用的是 enabled，升级后沿用旧值
-        id legacy = JBRead()[@"enabled"];
+        id legacy = _jbVals[@"enabled"];
         if (legacy) return legacy;
     }
     return v ?: [s propertyForKey:@"default"];
 }
 - (void)setSwitch:(id)v specifier:(PSSpecifier *)s {
-    JBSet([s propertyForKey:@"key"], v);
-    _jbShowFPS = [JBRead()[@"showFPS"] boolValue];
-    // 清掉 specifier 缓存，让依赖开关的行能即时出现/收起
-    _specifiers = nil;
-    [self reloadSpecifiers];
+    NSString *key = [s propertyForKey:@"key"];
+    _jbVals[key] = v;
+    JBSet(key, v);
+    if ([key isEqualToString:@"showFPS"]) {
+        _jbShowFPS = [v boolValue];
+        [self jbReloadHeaderInfo];
+    }
 }
 
 - (PSSpecifier *)iconRowSpec:(NSString *)name icon:(NSString *)symbol action:(SEL)action {
@@ -313,16 +334,30 @@ static NSArray *JBAllKeys(void) {
     [s setProperty:titles forKey:PSValidTitlesKey];
     return s;
 }
-- (id)getSegment:(PSSpecifier *)s { return JBRead()[[s propertyForKey:@"key"]] ?: [s propertyForKey:@"default"]; }
-- (void)setSegment:(id)v specifier:(PSSpecifier *)s { JBSet([s propertyForKey:@"key"], v); }
+- (id)getSegment:(PSSpecifier *)s {
+    NSString *key = [s propertyForKey:@"key"];
+    return _jbVals[key] ?: [s propertyForKey:@"default"];
+}
+- (void)setSegment:(id)v specifier:(PSSpecifier *)s {
+    NSString *key = [s propertyForKey:@"key"];
+    _jbVals[key] = v;
+    JBSet(key, v);
+}
 
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [NSMutableArray array];
+    _jbVals = JBRead();
 
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"总开关"]];
     [specs addObject:[self switchSpec:@"温控开关（锁亮度）" key:@"enableThermal" def:YES]];
     [specs addObject:[self switchSpec:@"120Hz 开关" key:@"enable120" def:YES]];
+    if (_jbVals[@"lastSelfProtect"] || (_jbVals[@"bootCount"] && [_jbVals[@"bootCount"] integerValue] >= 3)) {
+        PSSpecifier *warn = [PSSpecifier groupSpecifierWithName:@"⚠️ 自保护动过手"];
+        [warn setProperty:@"20 秒内连续启动 3 次时插件会临时降级（本次会话只留温控）；连续 4 次才会持久关掉两个开关。稳定跑满 60 秒后启动计数会自动清零。" forKey:PSFooterTextGroupKey];
+        [specs addObject:warn];
+        [specs addObject:[self iconRowSpec:@"清除这条提示" icon:@"xmark.circle" action:@selector(clearSelfProtect)]];
+    }
 
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"🌡 温控锁亮度"]];
     [specs addObject:[self switchSpec:@"锁定亮度（户外不自动变暗）" key:@"lockBrightness" def:YES]];
@@ -378,8 +413,8 @@ static NSArray *JBAllKeys(void) {
     return _specifiers;
 }
 - (void)openPicker { [self.navigationController pushViewController:[[JBThermalAppPicker alloc] init] animated:YES]; }
-- (id)getBrightness:(PSSpecifier *)s { return JBRead()[@"brightness"] ?: @1.0; }
-- (void)setBrightness:(id)v specifier:(PSSpecifier *)s { JBSet(@"brightness", v); }
+- (id)getBrightness:(PSSpecifier *)s { return _jbVals[@"brightness"] ?: @1.0; }
+- (void)setBrightness:(id)v specifier:(PSSpecifier *)s { _jbVals[@"brightness"] = v; JBSet(@"brightness", v); }
 
 // 一次性实测：挂 CADisplayLink 跑 1 秒，数帧数，弹窗报结果
 - (void)probeFPS {
@@ -439,6 +474,16 @@ static NSArray *JBAllKeys(void) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
+- (void)clearSelfProtect {
+    CFPreferencesSetAppValue(CFSTR("lastSelfProtect"), NULL, (CFStringRef)kDomain);
+    CFPreferencesSetAppValue(CFSTR("bootCount"), (__bridge CFPropertyListRef)@0, (CFStringRef)kDomain);
+    CFPreferencesAppSynchronize((CFStringRef)kDomain);
+    JBNotify();
+    _specifiers = nil;
+    _jbVals = JBRead();
+    [self reloadSpecifiers];
+}
+
 - (void)resetDefaults {
     CFPreferencesAppSynchronize((CFStringRef)kDomain);
     for (NSString *key in JBAllKeys())
@@ -446,6 +491,7 @@ static NSArray *JBAllKeys(void) {
     CFPreferencesAppSynchronize((CFStringRef)kDomain);
     JBNotify();
     _specifiers = nil;
+    _jbVals = JBRead();
     [self reloadSpecifiers];
     [self jbReloadHeaderInfo];
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已恢复默认"

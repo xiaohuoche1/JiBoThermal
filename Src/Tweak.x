@@ -22,6 +22,7 @@ static NSInteger gTargetFPS = 120;
 static NSDictionary *gAppFPS = nil;
 
 static BOOL gIsSpringBoard = NO;
+static BOOL gSelfProtectTripped = NO;   // 本次会话已临时降级
 static BOOL gAppForeground = YES;
 static BOOL gScreenLocked = NO;
 static NSProcessInfoThermalState gRealThermal = NSProcessInfoThermalStateNominal;
@@ -203,7 +204,25 @@ static void JBDirectBacklight(CGFloat level) {
     }
 }
 - (void)tick:(NSTimer *)t { [self apply]; }
-- (void)startNow { [self apply]; JBRestartTimer(); }
+- (void)onBrightnessChanged:(NSNotification *)n { [self apply]; }
+- (void)onThermalChanged:(NSNotification *)n {
+    NSProcessInfoThermalState s = [NSProcessInfo processInfo].thermalState;
+    (void)s;
+    [self apply];
+}
+- (void)resetBootCount {
+    CFPreferencesSetAppValue(CFSTR("bootCount"), (__bridge CFPropertyListRef)@0, (CFStringRef)kDomain);
+    CFPreferencesAppSynchronize((CFStringRef)kDomain);
+}
+- (void)startNow {
+    [self apply];
+    JBRestartTimer();
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(onBrightnessChanged:) name:@"UIScreenBrightnessDidChangeNotification" object:nil];
+    [nc addObserver:self selector:@selector(onThermalChanged:) name:@"NSProcessInfoThermalStateDidChangeNotification" object:nil];
+    // 连续稳定跑满 60 秒就把启动计数清零，下次崩溃循环才是新一轮
+    [self performSelector:@selector(resetBootCount) withObject:nil afterDelay:60.0];
+}
 - (void)startDelayed { [self performSelector:@selector(startNow) withObject:nil afterDelay:8.0]; }
 @end
 
@@ -234,14 +253,29 @@ static void JBSelfProtectBootCheck(void) {
     CFPreferencesSetAppValue(CFSTR("lastBoot"), (__bridge CFPropertyListRef)@(now), (CFStringRef)kDomain);
     CFPreferencesSetAppValue(CFSTR("bootCount"), (__bridge CFPropertyListRef)@(count), (CFStringRef)kDomain);
     CFPreferencesAppSynchronize((CFStringRef)kDomain);
-    if (count >= 3) {
+    if (count >= 4) {
+        // 第 4 次才持久关闭，避免用户莫名发现开关被关
         CFPreferencesSetAppValue(CFSTR("enableThermal"), (__bridge CFPropertyListRef)@NO, (CFStringRef)kDomain);
         CFPreferencesSetAppValue(CFSTR("enable120"), (__bridge CFPropertyListRef)@NO, (CFStringRef)kDomain);
+        CFPreferencesSetAppValue(CFSTR("lastSelfProtect"), (__bridge CFPropertyListRef)@(now), (CFStringRef)kDomain);
         CFPreferencesAppSynchronize((CFStringRef)kDomain);
-        JBLog(@"self-protect triggered: disabled both switches");
+        JBLog(@"self-protect persist: disabled both switches");
+        gEnableThermal = NO;
+        gEnable120 = NO;
+    } else if (count >= 3) {
+        // 只本次会话降级，重启一次就恢复
+        gSelfProtectTripped = YES;
+        JBLog(@"self-protect tripped: session-only downgrade");
         gEnableThermal = NO;
         gEnable120 = NO;
     }
+}
+
+// ---------- 系统热压力变化：立刻刷新真实温度（伪装开着时也拿得到真值） ----------
+static void JBThermalPressureChanged(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
+    NSProcessInfoThermalState s = [NSProcessInfo processInfo].thermalState;
+    (void)s;
+    if (gIsSpringBoard) JBApplyNow();
 }
 
 // ---------- 前台/后台（「只在前台锁」用） ----------
@@ -249,6 +283,7 @@ static void JBSelfProtectBootCheck(void) {
 @end
 @implementation JBAppObserver
 - (void)onBackground { gAppForeground = NO; }
+- (void)onThermal { NSProcessInfoThermalState s = [NSProcessInfo processInfo].thermalState; (void)s; }
 - (void)onForeground { gAppForeground = YES; }
 @end
 static JBAppObserver *gAppObserver = nil;
@@ -308,6 +343,8 @@ static void JBPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, co
     JBLoadPrefs();
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, JBPrefsChanged,
         CFSTR("com.jibo.thermal120/prefsChanged"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, JBThermalPressureChanged,
+        CFSTR("com.apple.system.thermalpressurelevel"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     gTicker = [[JBThermalTicker alloc] init];
     if (gIsSpringBoard) {
         JBSelfProtectBootCheck();
@@ -324,5 +361,7 @@ static void JBPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, co
                    name:UIApplicationDidEnterBackgroundNotification object:nil];
         [nc addObserver:gAppObserver selector:@selector(onForeground)
                    name:UIApplicationWillEnterForegroundNotification object:nil];
+        [nc addObserver:gAppObserver selector:@selector(onThermal)
+                   name:@"NSProcessInfoThermalStateDidChangeNotification" object:nil];
     }
 }
