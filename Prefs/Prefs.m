@@ -51,7 +51,7 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 - (void)updateSearchResultsForSearchController:(UISearchController *)sc {
     NSString *q = sc.searchBar.text.lowercaseString;
     self.filtered = q.length ? [self.apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *a, NSDictionary *b) {
-        return [a[@"name"].lowercaseString containsString:q] || [a[@"id"].lowercaseString containsString:q];
+        return [[a[@"name"] lowercaseString] containsString:q] || [[a[@"id"] lowercaseString] containsString:q];
     }]] : self.apps;
     [self.tableView reloadData];
 }
@@ -143,8 +143,8 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     [specs addObject:[self switchSpec:@"直写背光（绕过发热亮度上限）" key:@"directBacklight" def:YES]];
     PSSpecifier *slider = [PSSpecifier preferenceSpecifierNamed:@"锁定亮度值" target:self
         set:@selector(setBrightness:specifier:) get:@selector(getBrightness:) detail:nil cell:PSSliderCell edit:nil];
-    [slider setProperty:@0.3 forKey:PSMinValueKey]; [slider setProperty:@1.0 forKey:PSMaxValueKey];
-    [slider setProperty:@YES forKey:PSSliderShowValueKey];
+    [slider setProperty:@0.3 forKey:@"min"]; [slider setProperty:@1.0 forKey:@"max"];
+    [slider setProperty:@YES forKey:@"showValue"];
     [specs addObject:slider];
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"⚡ 120Hz 锁定"]];
     [specs addObject:[self switchSpec:@"启用 120Hz 锁定" key:@"lock120" def:YES]];
