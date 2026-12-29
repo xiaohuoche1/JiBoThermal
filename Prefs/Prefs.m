@@ -24,15 +24,24 @@ static void JBWrite(NSDictionary *p) {
 }
 static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); p[key] = value; JBWrite(p); }
 
-// ---------- 应用选择 ----------
+static NSArray *JBAllKeys(void) {
+    return @[@"enableThermal", @"enable120", @"lockBrightness", @"disableAutoBrightness", @"spoofThermal",
+             @"spoofLevel", @"directBacklight", @"brightness", @"interval", @"safetyValve", @"skipLowPower",
+             @"skipScreenOff", @"onlyCharging", @"lock120Global", @"appFPS", @"targetFPS", @"lowPower60",
+             @"foregroundOnly", @"thermalDropFPS", @"disableProMotion", @"showFPS", @"logEnabled",
+             @"selfProtect", @"startDelay", @"enabled"];
+}
+
+// ---------- 应用帧率选择 ----------
 @interface JBThermalAppPicker : UITableViewController <UISearchResultsUpdating>
 @property (nonatomic, strong) NSArray<NSDictionary *> *apps, *filtered;
-@property (nonatomic, strong) NSMutableSet<NSString *> *selected;
+@property (nonatomic, strong) NSMutableDictionary *selected;
 @end
 @implementation JBThermalAppPicker
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"120Hz 应用选择";
-    self.selected = [NSMutableSet setWithArray:JBRead()[@"lock120Apps"] ?: @[]];
+    [super viewDidLoad]; self.title = @"应用帧率";
+    NSDictionary *stored = JBRead()[@"appFPS"];
+    self.selected = [stored isKindOfClass:[NSDictionary class]] ? [stored mutableCopy] : [NSMutableDictionary dictionary];
     NSMutableArray *list = [NSMutableArray array];
     id ws = [NSClassFromString(@"LSApplicationWorkspace") performSelector:@selector(defaultWorkspace)];
     for (id proxy in [ws performSelector:@selector(allInstalledApplications)]) {
@@ -61,16 +70,38 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"c"] ?:
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"c"];
     NSDictionary *app = self.filtered[ip.row];
-    cell.textLabel.text = app[@"name"]; cell.detailTextLabel.text = app[@"id"];
-    cell.accessoryType = [self.selected containsObject:app[@"id"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.textLabel.text = app[@"name"];
+    cell.detailTextLabel.text = app[@"id"];
+    NSNumber *fps = self.selected[app[@"id"]];
+    UILabel *acc = [[UILabel alloc] init];
+    acc.font = [UIFont systemFontOfSize:15];
+    acc.textColor = [UIColor secondaryLabelColor];
+    acc.text = fps ? [NSString stringWithFormat:@"%@Hz", fps] : @"不锁";
+    [acc sizeToFit];
+    cell.accessoryView = acc;
     return cell;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    NSString *bid = self.filtered[ip.row][@"id"];
-    if ([self.selected containsObject:bid]) [self.selected removeObject:bid]; else [self.selected addObject:bid];
-    JBSet(@"lock120Apps", self.selected.allObjects);
-    [tv reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    NSDictionary *app = self.filtered[ip.row];
+    NSString *bid = app[@"id"];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:app[@"name"]
+                                                                    message:@"这个应用单独锁到多少帧"
+                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"不锁" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self.selected removeObjectForKey:bid]; JBSet(@"appFPS", self.selected); [self.tableView reloadData];
+    }]];
+    for (NSNumber *v in @[@60, @90, @120]) {
+        NSString *title = [NSString stringWithFormat:@"%@Hz", v];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            self.selected[bid] = v; JBSet(@"appFPS", self.selected); [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    // 横屏/iPad 需要锚点，否则 actionSheet 会直接崩
+    sheet.popoverPresentationController.sourceView = tv;
+    sheet.popoverPresentationController.sourceRect = [tv rectForRowAtIndexPath:ip];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 @end
 
@@ -87,7 +118,6 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
         _jbIcon = [[UIImageView alloc] init];
         _jbIcon.contentMode = UIViewContentModeScaleAspectFit;
         _jbIcon.tintColor = [UIColor colorWithRed:0.25 green:0.76 blue:0.86 alpha:1.0];
-        _jbIcon.opaque = NO;
         [self.contentView addSubview:_jbIcon];
     }
     return self;
@@ -109,12 +139,18 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     CAGradientLayer *_jbGrad;
     UILabel *_jbTitle;
     UILabel *_jbSub;
+    CADisplayLink *_jbLink;
+    NSUInteger _jbFrames;
+    NSTimeInterval _jbFpsStamp;
+    NSTimeInterval _jbLabelStamp;
+    double _jbMeasuredFPS;
+    BOOL _jbShowFPS;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"季伯温控/120hz";
 
-    _jbHeader = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 170)];
+    _jbHeader = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 186)];
     _jbHeader.backgroundColor = [UIColor clearColor];
 
     _jbGrad = [CAGradientLayer layer];
@@ -132,9 +168,9 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     [_jbHeader addSubview:_jbTitle];
 
     _jbSub = [[UILabel alloc] init];
-    _jbSub.numberOfLines = 2;
-    _jbSub.font = [UIFont systemFontOfSize:15];
-    _jbSub.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.92];
+    _jbSub.numberOfLines = 3;
+    _jbSub.font = [UIFont systemFontOfSize:14.5];
+    _jbSub.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.94];
     [_jbHeader addSubview:_jbSub];
 
     [self jbReloadHeaderInfo];
@@ -142,23 +178,53 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     self.table.tableHeaderView = _jbHeader;
 }
 
+// 实时刷新头图：亮度每 0.4 秒读一次，帧率每秒统计一次
 - (void)jbReloadHeaderInfo {
     NSArray *states = @[@"正常", @"轻微发热", @"发热", @"严重发热"];
     NSProcessInfoThermalState ts = [NSProcessInfo processInfo].thermalState;
     NSUInteger idx = (NSUInteger)MIN((NSInteger)ts, 3);
-    _jbSub.text = [NSString stringWithFormat:@"当前温度状态：%@\n当前亮度：%.0f%% · 最高刷新率：%ldHz",
-        states[idx], [UIScreen mainScreen].brightness * 100,
-        (long)[UIScreen mainScreen].maximumFramesPerSecond];
+    CGFloat b = [UIScreen mainScreen].brightness;
+    NSMutableString *text = [NSMutableString stringWithFormat:@"当前亮度：%.0f%%\n温度状态：%@ · 最高刷新率：%ldHz",
+        b * 100, states[idx], (long)[UIScreen mainScreen].maximumFramesPerSecond];
+    if (_jbShowFPS) {
+        [text appendFormat:@"\n实测刷新：%.0fHz", _jbMeasuredFPS];
+    }
+    _jbSub.text = text;
+}
+
+- (void)jbTick:(CADisplayLink *)link {
+    _jbFrames++;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (_jbFpsStamp == 0) _jbFpsStamp = now;
+    if (now - _jbFpsStamp >= 1.0) {
+        _jbMeasuredFPS = _jbFrames / (now - _jbFpsStamp);
+        _jbFrames = 0;
+        _jbFpsStamp = now;
+    }
+    if (_jbLabelStamp == 0 || now - _jbLabelStamp >= 0.4) {
+        _jbLabelStamp = now;
+        [self jbReloadHeaderInfo];
+    }
+}
+
+- (void)jbStartTicker {
+    if (_jbLink) return;
+    _jbLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(jbTick:)];
+    [_jbLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+- (void)jbStopTicker {
+    [_jbLink invalidate];
+    _jbLink = nil;
 }
 
 // tableHeaderView 不受 Auto Layout 管辖，宽度必须在表格真正布局后再校正一次，
 // 否则初次 viewDidLoad 时宽度过窄，头图会被挤成左侧一条竖条
 - (void)jbLayoutHeader:(CGFloat)w {
     if (w <= 0) return;
-    _jbHeader.frame = CGRectMake(0, 0, w, 170);
-    _jbGrad.frame = CGRectMake(16, 12, w - 32, 146);
-    _jbTitle.frame = CGRectMake(36, 34, w - 72, 40);
-    _jbSub.frame = CGRectMake(36, 82, w - 72, 60);
+    _jbHeader.frame = CGRectMake(0, 0, w, 186);
+    _jbGrad.frame = CGRectMake(16, 12, w - 32, 162);
+    _jbTitle.frame = CGRectMake(36, 32, w - 72, 40);
+    _jbSub.frame = CGRectMake(36, 82, w - 72, 80);
 }
 
 - (void)viewDidLayoutSubviews {
@@ -172,7 +238,14 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _jbFpsStamp = 0; _jbLabelStamp = 0; _jbFrames = 0;
+    _jbShowFPS = [JBRead()[@"showFPS"] boolValue];
     [self jbReloadHeaderInfo];
+    [self jbStartTicker];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self jbStopTicker];
 }
 
 - (PSSpecifier *)switchSpec:(NSString *)name key:(NSString *)key def:(BOOL)def {
@@ -184,15 +257,24 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     [s setProperty:kDomain forKey:@"defaults"];
     return s;
 }
-- (id)getSwitch:(PSSpecifier *)s { return JBRead()[[s propertyForKey:@"key"]] ?: [s propertyForKey:@"default"]; }
+- (id)getSwitch:(PSSpecifier *)s {
+    NSString *key = [s propertyForKey:@"key"];
+    id v = JBRead()[key];
+    if (v == nil && [key isEqualToString:@"enableThermal"]) {
+        // 老版本用的是 enabled，升级后沿用旧值
+        id legacy = JBRead()[@"enabled"];
+        if (legacy) return legacy;
+    }
+    return v ?: [s propertyForKey:@"default"];
+}
 - (void)setSwitch:(id)v specifier:(PSSpecifier *)s {
     JBSet([s propertyForKey:@"key"], v);
-    // 清掉 specifier 缓存，让「全局锁定」开关能即时带出/收掉应用选择行
+    _jbShowFPS = [JBRead()[@"showFPS"] boolValue];
+    // 清掉 specifier 缓存，让依赖开关的行能即时出现/收起
     _specifiers = nil;
     [self reloadSpecifiers];
 }
 
-// 图标行：沿用 PSButtonCell 的点击分发，只是换 cell 样式（图标 + 黑字左对齐）
 - (PSSpecifier *)iconRowSpec:(NSString *)name icon:(NSString *)symbol action:(SEL)action {
     PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
         set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
@@ -219,34 +301,62 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
     return cell;
 }
 
+- (PSSpecifier *)segmentSpec:(NSString *)name key:(NSString *)key values:(NSArray *)values titles:(NSArray *)titles def:(id)def {
+    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self
+        set:@selector(setSegment:specifier:) get:@selector(getSegment:) detail:nil cell:PSSegmentCell edit:nil];
+    [s setProperty:key forKey:@"key"];
+    [s setProperty:def forKey:@"default"];
+    [s setProperty:values forKey:PSValidValuesKey];
+    [s setProperty:titles forKey:PSValidTitlesKey];
+    return s;
+}
+- (id)getSegment:(PSSpecifier *)s { return JBRead()[[s propertyForKey:@"key"]] ?: [s propertyForKey:@"default"]; }
+- (void)setSegment:(id)v specifier:(PSSpecifier *)s { JBSet([s propertyForKey:@"key"], v); }
+
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [NSMutableArray array];
     NSDictionary *p = JBRead();
+
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"总开关"]];
-    [specs addObject:[self switchSpec:@"启用季伯温控/120hz" key:@"enabled" def:YES]];
+    [specs addObject:[self switchSpec:@"温控开关（锁亮度）" key:@"enableThermal" def:YES]];
+    [specs addObject:[self switchSpec:@"120Hz 开关" key:@"enable120" def:YES]];
+
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"🌡 温控锁亮度"]];
     [specs addObject:[self switchSpec:@"锁定亮度（户外不自动变暗）" key:@"lockBrightness" def:YES]];
     [specs addObject:[self switchSpec:@"关闭自动亮度" key:@"disableAutoBrightness" def:YES]];
     [specs addObject:[self switchSpec:@"温度状态伪装（骗系统没发热）" key:@"spoofThermal" def:YES]];
+    [specs addObject:[self segmentSpec:@"伪装档位" key:@"spoofLevel" values:@[@0, @1]
+                                titles:@[@"正常", @"轻微发热"] def:@0]];
     [specs addObject:[self switchSpec:@"直写背光（绕过发热亮度上限）" key:@"directBacklight" def:YES]];
     PSSpecifier *slider = [PSSpecifier preferenceSpecifierNamed:@"锁定亮度值" target:self
         set:@selector(setBrightness:specifier:) get:@selector(getBrightness:) detail:nil cell:PSSliderCell edit:nil];
     [slider setProperty:@0.3 forKey:@"min"]; [slider setProperty:@1.0 forKey:@"max"];
     [slider setProperty:@YES forKey:@"showValue"];
     [specs addObject:slider];
+    [specs addObject:[self segmentSpec:@"亮度回拉周期" key:@"interval" values:@[@1, @2, @5]
+                                titles:@[@"1 秒", @"2 秒", @"5 秒"] def:@2]];
+    [specs addObject:[self switchSpec:@"过热安全阀（Serious 时放开锁定）" key:@"safetyValve" def:YES]];
+    [specs addObject:[self switchSpec:@"低电量模式不锁" key:@"skipLowPower" def:YES]];
+    [specs addObject:[self switchSpec:@"锁屏 / 息屏不锁" key:@"skipScreenOff" def:YES]];
+    [specs addObject:[self switchSpec:@"仅在插电时锁定" key:@"onlyCharging" def:NO]];
+
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"⚡ 120Hz 锁定"]];
-    [specs addObject:[self switchSpec:@"启用 120Hz 锁定" key:@"lock120" def:YES]];
-    BOOL global = p[@"lock120Global"] ? [p[@"lock120Global"] boolValue] : YES;
-    [specs addObject:[self switchSpec:@"全局锁定（关 = 只对选定应用）" key:@"lock120Global" def:YES]];
-    if (!global) {
-        [specs addObject:[self iconRowSpec:@"选择要锁 120Hz 的应用" icon:@"square.grid.3x3.fill" action:@selector(openPicker)]];
-    }
-    PSSpecifier *fps = [PSSpecifier preferenceSpecifierNamed:@"目标帧率" target:self
-        set:@selector(setFPS:specifier:) get:@selector(getFPS:) detail:nil cell:PSSegmentCell edit:nil];
-    [fps setProperty:@[@60, @90, @120] forKey:PSValidValuesKey];
-    [fps setProperty:@[@"60Hz", @"90Hz", @"120Hz"] forKey:PSValidTitlesKey];
-    [specs addObject:fps];
+    [specs addObject:[self switchSpec:@"全局锁定（关 = 只锁配过帧率的应用）" key:@"lock120Global" def:YES]];
+    [specs addObject:[self iconRowSpec:@"应用帧率（可单独设 60/90/120）" icon:@"app.badge.fill" action:@selector(openPicker)]];
+    [specs addObject:[self segmentSpec:@"目标帧率（全局）" key:@"targetFPS" values:@[@60, @90, @120]
+                                titles:@[@"60Hz", @"90Hz", @"120Hz"] def:@120]];
+    [specs addObject:[self switchSpec:@"低电量自动回 60Hz" key:@"lowPower60" def:YES]];
+    [specs addObject:[self switchSpec:@"只在前台锁" key:@"foregroundOnly" def:NO]];
+    [specs addObject:[self switchSpec:@"发热自动降帧（发热→90，严重→60）" key:@"thermalDropFPS" def:NO]];
+    [specs addObject:[self switchSpec:@"关闭 ProMotion 自适应（帧率钉死）" key:@"disableProMotion" def:NO]];
+
+    [specs addObject:[PSSpecifier groupSpecifierWithName:@"🧰 体验与排障"]];
+    [specs addObject:[self switchSpec:@"头图显示实测刷新率" key:@"showFPS" def:NO]];
+    [specs addObject:[self switchSpec:@"写日志（/var/mobile/Library/Logs/JiBoThermal.log）" key:@"logEnabled" def:NO]];
+    [specs addObject:[self switchSpec:@"异常自保护（连续快速重启就自动关闭）" key:@"selfProtect" def:YES]];
+    [specs addObject:[self switchSpec:@"延迟生效（SpringBoard 起来 8 秒后）" key:@"startDelay" def:NO]];
+    [specs addObject:[self iconRowSpec:@"恢复默认设置" icon:@"arrow.counterclockwise" action:@selector(resetDefaults)]];
 
     // ---------- 底部：图标行样式（支持作者 / QQ 群 / 作者源） ----------
     [specs addObject:[PSSpecifier groupSpecifierWithName:@"关于"]];
@@ -267,8 +377,21 @@ static void JBSet(NSString *key, id value) { NSMutableDictionary *p = JBRead(); 
 - (void)openPicker { [self.navigationController pushViewController:[[JBThermalAppPicker alloc] init] animated:YES]; }
 - (id)getBrightness:(PSSpecifier *)s { return JBRead()[@"brightness"] ?: @1.0; }
 - (void)setBrightness:(id)v specifier:(PSSpecifier *)s { JBSet(@"brightness", v); }
-- (id)getFPS:(PSSpecifier *)s { return JBRead()[@"targetFPS"] ?: @120; }
-- (void)setFPS:(id)v specifier:(PSSpecifier *)s { JBSet(@"targetFPS", v); }
+
+- (void)resetDefaults {
+    CFPreferencesAppSynchronize((CFStringRef)kDomain);
+    for (NSString *key in JBAllKeys())
+        CFPreferencesSetAppValue((CFStringRef)key, NULL, (CFStringRef)kDomain);
+    CFPreferencesAppSynchronize((CFStringRef)kDomain);
+    JBNotify();
+    _specifiers = nil;
+    [self reloadSpecifiers];
+    [self jbReloadHeaderInfo];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已恢复默认"
+        message:@"所有开关和数值都回到初始状态，插件已即时重读。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
 
 // 添加作者源：优先直接调 Sileo 的 add-source 深链，失败退回源主页
 - (void)addRepoToSileo {
