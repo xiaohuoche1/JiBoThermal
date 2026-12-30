@@ -594,8 +594,8 @@ static void JBSetSpecAction(PSSpecifier *spec, SEL sel) {
     // 组内第一个 specifier 是第 1 行，以此类推。
     NSInteger section = -1, row = 0;
     for (PSSpecifier *sp in _specifiers) {
-        NSString *type = [sp cellType];
-        if ([type isEqualToString:@"PSGroupCell"]) {
+        PSCellType type = [sp cellType];
+        if (type == PSGroupCell) {
             section++;
             row = 1;                       // 下一个普通行是第 1 行
             if (section > indexPath.section) break;
