@@ -16,7 +16,9 @@
 #import <objc/message.h>
 #import <Preferences/PSListController.h>
 #import <Preferences/PSTableCell.h>
-#import <Preferences/PSButtonCell.h>
+// Theos 自带的 Preferences 头里没有 PSButtonCell.h，运行时类存在，这里前向声明即可
+@interface PSButtonCell : PSTableCell
+@end
 #import <Preferences/PSSpecifier.h>
 #import <IOKit/IOKitLib.h>
 
