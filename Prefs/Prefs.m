@@ -16,9 +16,8 @@
 #import <objc/message.h>
 #import <Preferences/PSListController.h>
 #import <Preferences/PSTableCell.h>
-// Theos 自带的 Preferences 头里没有 PSButtonCell.h，运行时类存在，这里前向声明即可
-@interface PSButtonCell : PSTableCell
-@end
+// 注意：Preferences 里 PSButtonCell 是 PSCellType 的枚举值（cell 类型），不是可继承的类，
+// 自定义行 cell 一律继承 PSTableCell，点击派发由 PSListController 按 cellType 处理。
 #import <Preferences/PSSpecifier.h>
 #import <IOKit/IOKitLib.h>
 
@@ -249,10 +248,9 @@ static void JBSetSpecAction(PSSpecifier *spec, SEL sel) {
 
 #pragma mark - 图标行 cell
 
-// 必须继承 PSButtonCell：PSListController 的 didSelect 靠 cellType / isKindOfClass:PSButtonCell
-// 决定要不要执行 spec->action。继承 UITableViewCell 的自定义 cell 会让按钮直接变哑巴。
-// 图标用自己加的子视图，不动 PSButtonCell 原有的点击逻辑。
-@interface JBLinkRowCell : PSButtonCell
+// 继承 PSTableCell：specifier 的 cellType 仍是枚举 PSButtonCell，
+// PSListController 按 cellType 派发 spec->action，与 cell 具体类无关。
+@interface JBLinkRowCell : PSTableCell
 @property (nonatomic, strong) UIImageView *jbIcon;
 @end
 
